@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { Helmet } from "react-helmet-async";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
@@ -8,11 +8,35 @@ import { motion, AnimatePresence } from "framer-motion";
 
 type AppState = "idle" | "preview" | "processing" | "done";
 
+type ProcessedImageEntry = {
+  id: string;
+  originalImage: string;
+  processedImage: string;
+  timestamp: number;
+};
+
 const AppPage = () => {
   const [state, setState] = useState<AppState>("idle");
   const [originalImage, setOriginalImage] = useState<string | null>(null);
+  const [processedImage, setProcessedImage] = useState<string | null>(null); // To store the processed image URL
   const [fileName, setFileName] = useState("");
   const [sliderPos, setSliderPos] = useState(50);
+  const [isDragging, setIsDragging] = useState(false);
+  const [history, setHistory] = useState<ProcessedImageEntry[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+
+  // Load history from local storage on component mount
+  useEffect(() => {
+    const storedHistory = localStorage.getItem("imageHistory");
+    if (storedHistory) {
+      setHistory(JSON.parse(storedHistory));
+    }
+  }, []);
+
+  // Save history to local storage whenever it changes
+  useEffect(() => {
+    localStorage.setItem("imageHistory", JSON.stringify(history));
+  }, [history]);
 
   const handleFile = useCallback((file: File) => {
     if (file.size > 10 * 1024 * 1024) {
@@ -34,21 +58,131 @@ const AppPage = () => {
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
+    setIsDragging(false);
     const file = e.dataTransfer.files[0];
     if (file) handleFile(file);
   }, [handleFile]);
 
-  const handleProcess = () => {
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+  }, []);
+
+  const handleDragEnter = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  }, []);
+
+  const handleDragLeave = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+  }, []);
+
+  const handleProcess = async () => {
+    if (!originalImage) return;
+
     setState("processing");
-    // Simulate processing - replace with real API call
-    setTimeout(() => setState("done"), 2500);
+
+    try {
+      // Convert base64 to Blob
+      const response = await fetch(originalImage);
+      const blob = await response.blob();
+
+      const formData = new FormData();
+      formData.append("image", blob, fileName);
+
+      const webhookUrl = "https://sohit-tech.app.n8n.cloud/webhook/remove-background";
+      const apiResponse = await fetch(webhookUrl, {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!apiResponse.ok) {
+        throw new Error(`HTTP error! status: ${apiResponse.status}`);
+      }
+
+      const resultJson = await apiResponse.json();
+      if (resultJson && resultJson.url) {
+        setProcessedImage(resultJson.url); // Store processed image URL
+        setState("done");
+
+        // Save to history
+        if (originalImage) {
+          const newEntry: ProcessedImageEntry = {
+            id: Date.now().toString(), // Simple unique ID
+            originalImage: originalImage,
+            processedImage: resultJson.url,
+            timestamp: Date.now(),
+          };
+          setHistory((prevHistory) => [newEntry, ...prevHistory]); // Add to the beginning
+        }
+      } else {
+        throw new Error("Webhook response did not contain a valid image URL.");
+      }
+
+    } catch (error) {
+      console.error("Error processing image:", error);
+      alert("Failed to process image. Please try again.");
+      setState("idle"); // Revert to idle state on error
+    }
   };
 
   const handleReset = () => {
     setState("idle");
     setOriginalImage(null);
+    setProcessedImage(null); // Clear processed image
     setFileName("");
     setSliderPos(50);
+    setIsDragging(false);
+  };
+
+  const handlePaste = useCallback((e: ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (items) {
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf("image") !== -1) {
+          const file = items[i].getAsFile();
+          if (file) {
+            handleFile(file);
+            return;
+          }
+        }
+      }
+    }
+  }, [handleFile]);
+
+  useEffect(() => {
+    document.addEventListener("paste", handlePaste);
+    return () => {
+      document.removeEventListener("paste", handlePaste);
+    };
+  }, [handlePaste]);
+
+  const handleDownload = async () => {
+    if (processedImage) {
+      try {
+        const response = await fetch(processedImage);
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `pixelclear_processed_${fileName || "image"}.png`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url); // Clean up the object URL
+      } catch (error) {
+        console.error("Error downloading image:", error);
+        alert("Failed to download image. Please try again.");
+      }
+    }
+  };
+
+  const handleLoadHistoryImage = (entry: ProcessedImageEntry) => {
+    setOriginalImage(entry.originalImage);
+    setProcessedImage(entry.processedImage);
+    setFileName(`history_image_${entry.id}.png`); // A generic name for history images
+    setState("done");
+    setShowHistory(false); // Hide history after loading an image
   };
 
   return (
@@ -57,7 +191,7 @@ const AppPage = () => {
         <title>Remove Background — PixelClear AI</title>
         <meta name="description" content="Upload your image and remove the background instantly with AI." />
       </Helmet>
-      <Navbar />
+      <Navbar showHistory={showHistory} toggleHistory={() => setShowHistory(!showHistory)} />
       <main className="pt-24 pb-16 min-h-screen">
         <div className="container mx-auto px-4 max-w-4xl">
           <div className="text-center mb-8">
@@ -75,8 +209,12 @@ const AppPage = () => {
               >
                 <div
                   onDrop={handleDrop}
-                  onDragOver={(e) => e.preventDefault()}
-                  className="relative border-2 border-dashed border-border hover:border-primary/40 rounded-2xl p-16 text-center cursor-pointer transition-all duration-300 bg-card hover:bg-primary/5 group"
+                  onDragOver={handleDragOver}
+                  onDragEnter={handleDragEnter}
+                  onDragLeave={handleDragLeave}
+                  className={`relative border-2 border-dashed ${
+                    isDragging ? "border-primary" : "border-border"
+                  } hover:border-primary/40 rounded-2xl p-16 text-center cursor-pointer transition-all duration-300 bg-card hover:bg-primary/5 group`}
                 >
                   <input
                     type="file"
@@ -144,7 +282,7 @@ const AppPage = () => {
               </motion.div>
             )}
 
-            {state === "done" && originalImage && (
+            {state === "done" && processedImage && ( // Use processedImage here
               <motion.div
                 key="done"
                 initial={{ opacity: 0, y: 20 }}
@@ -163,7 +301,7 @@ const AppPage = () => {
                         backgroundSize: "20px 20px",
                       }}
                     >
-                      <img src={originalImage} alt="Result" className="w-full h-full object-contain opacity-90" />
+                      <img src={processedImage} alt="Result" className="w-full h-full object-contain opacity-90" />
                     </div>
                     {/* "Before" (clipped) */}
                     <div
@@ -200,9 +338,9 @@ const AppPage = () => {
                   <p className="text-sm text-accent font-medium">✓ Background removed successfully</p>
                   <div className="flex gap-3">
                     <Button variant="outline" onClick={handleReset}>
-                      <RotateCcw className="w-4 h-4 mr-2" /> New Image
+                      <RotateCcw className="w-4 h-4 mr-2" /> Process Another Image
                     </Button>
-                    <Button variant="hero" size="lg">
+                    <Button variant="hero" onClick={handleDownload} size="lg">
                       <Download className="w-4 h-4 mr-2" /> Download HD
                     </Button>
                   </div>
@@ -210,6 +348,40 @@ const AppPage = () => {
               </motion.div>
             )}
           </AnimatePresence>
+
+          {showHistory && (
+            <motion.div
+              key="history"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className="mt-12"
+            >
+              <h2 className="text-xl font-bold text-foreground mb-4 text-center">Processing History</h2>
+              {history.length === 0 ? (
+                <p className="text-muted-foreground text-center">No images processed yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {history.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="rounded-2xl border border-border/50 bg-card overflow-hidden cursor-pointer hover:shadow-lg transition-shadow"
+                      onClick={() => handleLoadHistoryImage(entry)}
+                    >
+                      <img src={entry.processedImage} alt="Processed" className="w-full h-48 object-cover bg-muted/30" />
+                      <div className="p-4 text-sm">
+                        <p className="font-medium text-foreground truncate">Original: {entry.originalImage.substring(0, 50)}...</p>
+                        <p className="text-muted-foreground">Processed: {entry.processedImage.substring(0, 50)}...</p>
+                        <p className="text-xs text-muted-foreground mt-2">
+                          {new Date(entry.timestamp).toLocaleString()}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </motion.div>
+          )}
         </div>
       </main>
       <Footer />

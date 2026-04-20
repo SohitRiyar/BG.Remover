@@ -4,7 +4,12 @@ import { Sparkles, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 
-const Navbar = () => {
+interface NavbarProps {
+  showHistory: boolean;
+  toggleHistory: () => void;
+}
+
+const Navbar = ({ showHistory, toggleHistory }: NavbarProps) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
 
@@ -25,20 +30,34 @@ const Navbar = () => {
         </Link>
 
         <div className="hidden md:flex items-center gap-1">
-          {navLinks.map((link) => (
-            <Link
-              key={link.to}
-              to={link.to}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                location.pathname === link.to
-                  ? "text-primary bg-primary/10"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted"
-              }`}
-            >
-              {link.label}
-            </Link>
-          ))}
-        </div>
+            {navLinks.map((link) => (
+              <Link
+                key={link.to}
+                to={link.to}
+                className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  location.pathname === link.to
+                    ? "text-primary bg-primary/10"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                }`}
+              >
+                {link.label}
+              </Link>
+            ))}
+            {location.pathname === "/app" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={toggleHistory}
+                className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  showHistory
+                    ? "text-primary bg-primary/10"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                }`}
+              >
+                {showHistory ? "Hide History" : "Show History"}
+              </Button>
+            )}
+          </div>
 
         <div className="hidden md:flex items-center gap-3">
           <Link to="/login">
